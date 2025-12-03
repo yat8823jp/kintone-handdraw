@@ -3,7 +3,7 @@
  */
 
 // handdraw.jsの機能をダイアログ内で初期化する関数
-function initHandDrawInDialog(dialog, thumbCanvas, fieldCode) {
+function initHandDrawInDialog(dialog, thumbCanvas, fieldCode, inputElement) {
   const imageCanvas = dialog.querySelector('#imageCanvas');
   const drawCanvas = dialog.querySelector('#drawCanvas');
   const tempCanvas = dialog.querySelector('#tempCanvas');
@@ -279,20 +279,61 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode) {
       // 背景画像を描画
       ctxs.imageCtx.drawImage(img, 0, 0, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
 
-      // sessionStorageから保存されたデータを読み込む
+      // データの読み込み優先順位:
+      // 1. sessionStorageのマージ済みデータ（編集継続時）
+      // 2. input要素の描画内容のみ（編集時・kintoneに保存されているデータ）
+      // 3. サムネイルcanvas（フォールバック）
+      // 注: inputには描画内容のみ（透明背景PNG）が保存されている
+
       const storageKey = `canvas_temp_${fieldCode}`;
       const savedData = sessionStorage.getItem(storageKey);
+      console.log('SessionStorage merged data:', savedData ? 'yes (' + savedData.length + ' chars)' : 'no');
+
+      // input要素からbase64データを取得
+      let inputData = null;
+      if (inputElement) {
+        if (inputElement.tagName === 'INPUT') {
+          inputData = inputElement.value;
+          console.log('Input element has data:', inputData ? 'yes (' + inputData.length + ' chars)' : 'no');
+        } else if (inputElement.tagName === 'SPAN') {
+          inputData = inputElement.textContent.trim();
+          console.log('Span element has data:', inputData ? 'yes (' + inputData.length + ' chars)' : 'no');
+        }
+      }
 
       if (savedData) {
-        // 一時保存されたデータを使用して読み込む
+        // sessionStorageにマージ済みデータがある場合（編集継続時）
+        console.log('Loading from sessionStorage (merged)');
+        const img = new Image();
+        img.onload = () => {
+          zoom(); // まずサイズを確定
+          console.log('Merged image loaded from session, size:', img.width, 'x', img.height);
+          // マージ済み画像をdrawCanvasに描画
+          ctxs.drawCtx.drawImage(img, 0, 0, img.width, img.height, 0, 0, drawCanvas.width, drawCanvas.height);
+          console.log('Merged image drawn to canvas from session');
+          buttonStatusToggle();
+        };
+        img.onerror = () => {
+          console.error('Failed to load merged image from sessionStorage');
+        };
+        img.src = savedData;
+      } else if (inputData) {
+        // input要素にデータがある場合（編集時・kintoneに保存されているデータ）
+        // inputには描画内容のみ（透明背景PNG）が入っているため、そのまま描画
+        console.log('Loading from input element (draw-only data)');
         const drawImg = new Image();
         drawImg.onload = () => {
           zoom(); // まずサイズを確定
-          // 描画内容をそのまま描画
+          console.log('Draw image loaded from input, size:', drawImg.width, 'x', drawImg.height);
+          // 描画内容をそのまま描画（透明背景なので背景は二重にならない）
           ctxs.drawCtx.drawImage(drawImg, 0, 0, drawImg.width, drawImg.height, 0, 0, drawCanvas.width, drawCanvas.height);
+          console.log('Draw image drawn to canvas from input');
           buttonStatusToggle();
         };
-        drawImg.src = savedData;
+        drawImg.onerror = () => {
+          console.error('Failed to load draw image from input');
+        };
+        drawImg.src = inputData;
       } else if (thumbCanvas && thumbCanvas.width > 0 && thumbCanvas.height > 0) {
         // サムネイルから読み込む
         const thumbCtx = thumbCanvas.getContext('2d');
@@ -351,32 +392,29 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode) {
 (function () {
   "use strict";
 
-  // フィールドコード"drawing"の文字列1行フィールドを処理する関数
-  function processDrawingTextField(textField, showButton = true) {
-    // 既に処理済みの場合はスキップ
-    if (textField.hasAttribute('data-processed')) {
-      return;
-    }
+  // thead内のヘッダーセルから「手書きメモ」を探して、対応するtdセルのinputまたはspanを処理する関数
+  function processDrawingTextField(element, fieldCode, showButton = true) {
+    console.log('processDrawingTextField: element =', element.tagName, ', fieldCode =', fieldCode, ', showButton =', showButton);
 
-    // input要素を探す
-    const input = textField.querySelector('input.input-text-cybozu');
-    if (!input) {
+    // 既に処理済みの場合はスキップ
+    if (element.hasAttribute('data-processed')) {
+      console.log('Already processed, skipping');
       return;
     }
 
     // 処理済みマークを付ける
-    textField.setAttribute('data-processed', 'true');
+    element.setAttribute('data-processed', 'true');
 
-    // input要素を非表示にする
-    input.style.display = 'none';
-
-    // フィールドコードを取得
-    const classList = Array.from(textField.classList);
-    const fieldClass = classList.find(cls => cls.startsWith('field-'));
-    if (!fieldClass) {
-      return;
+    // 要素がinputの場合は非表示にする
+    if (element.tagName === 'INPUT') {
+      element.style.display = 'none';
+      console.log('Hidden INPUT element');
     }
-    const fieldCode = fieldClass.replace('field-', '');
+    // 要素がspanの場合も非表示にする
+    else if (element.tagName === 'SPAN') {
+      element.style.display = 'none';
+      console.log('Hidden SPAN element');
+    }
 
     // canvasタグを作成
     const canvas = document.createElement('canvas');
@@ -501,8 +539,8 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode) {
         const pointerCanvas = dialog.querySelector('#pointerCanvas');
 
         if (imageCanvas && drawCanvas && tempCanvas && pointerCanvas) {
-          // handdraw.jsの初期化ロジックを実行（サムネイルキャンバスとフィールドコードを渡す）
-          initHandDrawInDialog(dialog, canvas, fieldCode);
+          // handdraw.jsの初期化ロジックを実行（サムネイルキャンバス、フィールドコード、input要素を渡す）
+          initHandDrawInDialog(dialog, canvas, fieldCode, element);
         }
       }, 100);
 
@@ -512,18 +550,29 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode) {
         const drawCanvas = dialog.querySelector('#drawCanvas');
 
         if (imageCanvas && drawCanvas && canvas) {
-          // 描画内容のみを元の解像度で保存（画質劣化を防ぐため）
-          const drawCanvasData = drawCanvas.toDataURL('image/png');
+          console.log('=== copyDialogToThumb: Starting ===');
+          console.log('drawCanvas size:', drawCanvas.width, 'x', drawCanvas.height);
+          console.log('imageCanvas size:', imageCanvas.width, 'x', imageCanvas.height);
 
-          // sessionStorageに保存
-          const storageKey = `canvas_temp_${fieldCode}`;
-          sessionStorage.setItem(storageKey, drawCanvasData);
+          // 描画内容があるかチェック
+          const drawCtx = drawCanvas.getContext('2d');
+          const drawImageData = drawCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
+          const drawDataArray = drawImageData.data;
+          let hasDrawnContent = false;
+          for (let i = 0; i < drawDataArray.length; i += 4) {
+            if (drawDataArray[i + 3] > 0) { // アルファチャンネルをチェック
+              hasDrawnContent = true;
+              break;
+            }
+          }
+          console.log('Has drawn content:', hasDrawnContent);
 
-          // サムネイル表示用に背景画像と描画内容をマージ
+          // 背景画像と描画内容をマージしたキャンバスを作成
           const mergedCanvas = document.createElement('canvas');
           mergedCanvas.width = drawCanvas.width;
           mergedCanvas.height = drawCanvas.height;
           const mergedCtx = mergedCanvas.getContext('2d');
+          console.log('mergedCanvas size:', mergedCanvas.width, 'x', mergedCanvas.height);
 
           // マージキャンバスにも高品質設定を適用
           mergedCtx.imageSmoothingEnabled = true;
@@ -531,7 +580,42 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode) {
 
           // 背景画像と描画内容をマージ
           mergedCtx.drawImage(imageCanvas, 0, 0);
+          console.log('Merged background image');
           mergedCtx.drawImage(drawCanvas, 0, 0);
+          console.log('Merged draw canvas');
+
+          // マージされたキャンバスの内容を確認
+          const mergedData = mergedCtx.getImageData(0, 0, mergedCanvas.width, mergedCanvas.height);
+          const mergedArray = mergedData.data;
+          let hasMergedContent = false;
+          for (let i = 0; i < mergedArray.length; i += 4) {
+            if (mergedArray[i + 3] > 0) {
+              hasMergedContent = true;
+              break;
+            }
+          }
+          console.log('Merged canvas has content:', hasMergedContent);
+
+          // 描画内容のみをbase64に変換（透明背景のPNG）
+          const drawCanvasData = drawCanvas.toDataURL('image/png');
+          console.log('drawCanvasData length:', drawCanvasData.length);
+          console.log('drawCanvasData preview:', drawCanvasData.substring(0, 100));
+
+          // マージされた画像もbase64に変換（サムネイル表示・kintone保存用）
+          const mergedCanvasData = mergedCanvas.toDataURL('image/png');
+          console.log('mergedCanvasData length:', mergedCanvasData.length);
+
+          // sessionStorageにマージ済みを保存（サムネイル表示用）
+          const storageKey = `canvas_temp_${fieldCode}`;
+          sessionStorage.setItem(storageKey, mergedCanvasData);
+          console.log('Saved to sessionStorage - merged:', storageKey);
+
+          // input要素には描画内容のみを代入（kintone保存用）
+          // 理由: 描画内容のみを保存すれば、表示時に背景画像を重ねることができる
+          if (element && element.tagName === 'INPUT') {
+            element.value = drawCanvasData; // 描画内容のみ（透明背景PNG）
+            console.log('Updated input element with draw-only data');
+          }
 
           // サムネイルキャンバスのコンテキストを取得
           const thumbCtx = canvas.getContext('2d');
@@ -567,15 +651,18 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode) {
 
           // サムネイルにリサイズして描画（表示用）
           thumbCtx.clearRect(0, 0, currentWidth, currentHeight);
+          console.log('Cleared thumbnail canvas');
 
           // 中間解像度のキャンバスを使って段階的にリサイズ
           const sourceWidth = mergedCanvas.width;
           const sourceHeight = mergedCanvas.height;
           const targetWidth = currentWidth;
           const targetHeight = currentHeight;
+          console.log('Resize from', sourceWidth, 'x', sourceHeight, 'to', targetWidth, 'x', targetHeight);
 
           // サイズ差が大きい場合は段階的にリサイズ
           if (sourceWidth > targetWidth * 2 || sourceHeight > targetHeight * 2) {
+            console.log('Using intermediate resize');
             const intermediateCanvas = document.createElement('canvas');
             const intermediateWidth = Math.max(targetWidth * 2, sourceWidth / 2);
             const intermediateHeight = Math.max(targetHeight * 2, sourceHeight / 2);
@@ -587,13 +674,25 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode) {
 
             // 中間サイズにリサイズ
             intermediateCtx.drawImage(mergedCanvas, 0, 0, sourceWidth, sourceHeight, 0, 0, intermediateWidth, intermediateHeight);
+            console.log('Drew to intermediate canvas');
 
             // 最終サイズにリサイズ
             thumbCtx.drawImage(intermediateCanvas, 0, 0, intermediateWidth, intermediateHeight, 0, 0, targetWidth, targetHeight);
+            console.log('Drew from intermediate to thumbnail');
           } else {
+            console.log('Using direct resize');
             // 直接リサイズ
             thumbCtx.drawImage(mergedCanvas, 0, 0, sourceWidth, sourceHeight, 0, 0, targetWidth, targetHeight);
+            console.log('Drew directly to thumbnail');
           }
+
+          // input要素に描画内容のみを代入（kintone保存用、編集時にダイアログで読み込むため）
+          if (element && element.tagName === 'INPUT') {
+            element.value = drawCanvasData;
+            console.log('Updated input element with draw-only base64 data');
+          }
+
+          console.log('=== copyDialogToThumb: Completed ===');
         }
       };
 
@@ -615,40 +714,237 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode) {
       });
     });
 
-    // 要素を追加
-    const controlValue = textField.querySelector('.control-value-gaia');
-    if (controlValue) {
-      controlValue.appendChild(canvas);
-      controlValue.appendChild(button);
+    // 要素の親要素に追加
+    const parent = element.parentNode;
+    if (parent) {
+      parent.appendChild(canvas);
+      parent.appendChild(button);
     }
 
-    // input要素からデータを読み込んでサムネイルに表示
-    if (input.value) {
-      loadCanvasFromBase64(canvas, input.value);
+    // サムネイルにデータを読み込む
+    // input要素またはspan要素からbase64データを取得
+    let dataValue = null;
+    if (element.tagName === 'INPUT') {
+      dataValue = element.value;
+      console.log('Input element value:', dataValue ? 'YES (' + dataValue.length + ' chars)' : 'NO');
+    } else if (element.tagName === 'SPAN') {
+      // span要素からbase64データを取得
+      dataValue = element.textContent.trim();
+      console.log('Span element textContent:', dataValue ? 'YES (' + dataValue.length + ' chars)' : 'NO');
     }
-  }
 
-  // base64データからcanvasに描画する関数
-  function loadCanvasFromBase64(canvas, base64Data) {
-    if (!base64Data) return;
+    console.log('DataValue preview:', dataValue ? dataValue.substring(0, 80) + '...' : 'EMPTY');
 
-    const thumbCtx = canvas.getContext('2d');
-    const drawImg = new Image();
+    // base64データがあればcanvasに描画（背景画像なし）
+    if (dataValue && dataValue.startsWith('data:image')) {
+      console.log('Loading canvas from base64 data...');
+      console.log('DataValue length:', dataValue.length);
 
-    drawImg.onload = function() {
-      // 高品質な描画設定
-      thumbCtx.imageSmoothingEnabled = true;
-      thumbCtx.imageSmoothingQuality = 'high';
+      // base64データを画像として読み込み
+      const img = new Image();
+      img.onload = function() {
+        console.log('Image loaded successfully, size:', img.width, 'x', img.height);
 
-      // 背景画像を読み込む
-      const bgImg = new Image();
-      bgImg.src = '/assets/img/sample.png';
-      bgImg.onload = function() {
-        // 背景画像を描画
+        // canvasに描画
+        const ctx = canvas.getContext('2d');
         const displayWidth = parseInt(canvas.getAttribute('data-display-width')) || 200;
         const displayHeight = parseInt(canvas.getAttribute('data-display-height')) || Math.floor(displayWidth * (4 / 6));
         const dpr = window.devicePixelRatio || 1;
         const qualityMultiplier = Math.min(dpr * 2, 4);
+
+        console.log('Canvas dimensions - display:', displayWidth, 'x', displayHeight, ', quality:', qualityMultiplier);
+
+        canvas.width = displayWidth * qualityMultiplier;
+        canvas.height = displayHeight * qualityMultiplier;
+        canvas.style.width = displayWidth + 'px';
+        canvas.style.height = displayHeight + 'px';
+
+        console.log('Canvas internal dimensions:', canvas.width, 'x', canvas.height);
+
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.scale(qualityMultiplier, qualityMultiplier);
+        ctx.clearRect(0, 0, displayWidth, displayHeight);
+
+        console.log('Drawing image to canvas...');
+
+        // base64データ（背景画像が既に含まれている）をそのまま描画
+        ctx.drawImage(img, 0, 0, displayWidth, displayHeight);
+
+        console.log('Canvas drawing completed successfully');
+      };
+
+      img.onerror = function() {
+        console.error('Failed to load image from base64');
+        console.error('Base64 data preview:', dataValue.substring(0, 100));
+      };
+
+      console.log('Setting img.src with base64 data...');
+      img.src = dataValue;
+    } else {
+      console.log('No valid base64 data found');
+      if (dataValue) {
+        console.log('Data exists but does not start with "data:image"');
+        console.log('Actual prefix:', dataValue.substring(0, 50));
+      }
+    }
+  }
+
+  // thead内のヘッダーセルから「手書きメモ」を探して、対応するセルのインデックスを取得する関数
+  function findHandwritingMemoColumnIndex() {
+    console.log('findHandwritingMemoColumnIndex: Starting');
+    const tables = document.querySelectorAll('table.subtable-gaia');
+    console.log('Found tables:', tables.length);
+    const columnIndexes = [];
+
+    tables.forEach(function(table, tableIndex) {
+      const thead = table.querySelector('thead');
+      if (!thead) {
+        console.log('Table', tableIndex, 'has no thead');
+        return;
+      }
+
+      const headerCells = thead.querySelectorAll('th');
+      console.log('Table', tableIndex, '- header cells:', headerCells.length);
+
+      headerCells.forEach(function(th, index) {
+        const labelText = th.textContent.trim();
+        console.log('Header cell', index, ':', labelText);
+
+        if (labelText.includes('手書きメモ')) {
+          console.log('Found "手書きメモ" at index', index);
+          columnIndexes.push({
+            table: table,
+            index: index
+          });
+        }
+      });
+    });
+
+    console.log('Total column indexes found:', columnIndexes.length);
+    return columnIndexes;
+  }
+
+  // テーブルの行から、指定されたカラムインデックスのinput要素またはspan要素を取得する関数
+  function getElementFromRow(row, columnIndex) {
+    const cells = row.querySelectorAll('td');
+    console.log('getElementFromRow: cells count =', cells.length, ', columnIndex =', columnIndex);
+
+    if (columnIndex < cells.length) {
+      const cell = cells[columnIndex];
+      console.log('Cell HTML:', cell.innerHTML.substring(0, 100) + '...');
+
+      // まずinput要素を探す（編集画面）
+      let element = cell.querySelector('input.input-text-cybozu');
+      console.log('Found input element:', !!element);
+
+      // input要素がない場合、span要素を探す（詳細表示画面）
+      if (!element) {
+        element = cell.querySelector('span.control-value-content-gaia');
+        console.log('Found span element:', !!element);
+        if (element) {
+          console.log('Span content:', element.textContent.substring(0, 100) + '...');
+        }
+      }
+
+      return element;
+    }
+    return null;
+  }
+
+  // テーブルの行から、フィールドコードを取得する関数
+  function getFieldCodeFromElement(element) {
+    // 要素の親要素からフィールドコードを取得
+    let parent = element.parentNode;
+    while (parent) {
+      const classList = Array.from(parent.classList);
+      const fieldClass = classList.find(cls => cls.startsWith('field-'));
+      if (fieldClass) {
+        return fieldClass.replace('field-', '');
+      }
+      parent = parent.parentNode;
+    }
+    return null;
+  }
+
+  // すべての「手書きメモ」フィールドを処理する関数
+  function processAllHandwritingMemoFields(showButton = true) {
+    console.log('processAllHandwritingMemoFields: showButton =', showButton);
+    const columnInfos = findHandwritingMemoColumnIndex();
+    console.log('Found column infos:', columnInfos.length);
+
+    columnInfos.forEach(function(columnInfo) {
+      const table = columnInfo.table;
+      const columnIndex = columnInfo.index;
+      console.log('Processing table, column index:', columnIndex);
+
+      // テーブルの各行を処理
+      const rows = table.querySelectorAll('tbody tr');
+      console.log('Found rows:', rows.length);
+
+      rows.forEach(function(row, rowIndex) {
+        const element = getElementFromRow(row, columnIndex);
+        console.log('Row', rowIndex, '- element:', element ? element.tagName : 'null', ', processed:', element ? element.hasAttribute('data-processed') : 'N/A');
+
+        if (element && !element.hasAttribute('data-processed')) {
+          const fieldCode = getFieldCodeFromElement(element);
+          console.log('Row', rowIndex, '- fieldCode:', fieldCode);
+
+          if (fieldCode) {
+            processDrawingTextField(element, fieldCode, showButton);
+          }
+        }
+      });
+    });
+  }
+
+  // base64データからcanvasに描画する関数（サムネイル表示用）
+  // isMerged: trueの場合、base64データは既にマージ済み（背景+描画）
+  //           falseの場合、描画のみなので背景画像と合成する
+  function loadCanvasFromBase64(canvas, base64Data, isMerged = false) {
+    if (!base64Data) {
+      console.warn('loadCanvasFromBase64: No base64 data provided');
+      return;
+    }
+
+    console.log('loadCanvasFromBase64: Starting to load image from base64');
+    console.log('Base64 data length:', base64Data.length);
+    console.log('Base64 data preview:', base64Data.substring(0, 100) + '...');
+    console.log('Is merged data:', isMerged);
+
+    const img = new Image();
+
+    img.onload = function() {
+      console.log('loadCanvasFromBase64: Image loaded successfully');
+      console.log('Image dimensions:', img.width, 'x', img.height);
+
+      if (isMerged) {
+        // マージ済みデータの場合、そのまま表示
+        drawToCanvas(img, null);
+      } else {
+        // 描画のみの場合、背景画像と合成
+        const bgImg = new Image();
+        bgImg.src = '/assets/img/sample.png';
+
+        bgImg.onload = function() {
+          console.log('loadCanvasFromBase64: Background image loaded successfully');
+          drawToCanvas(bgImg, img);
+        };
+
+        bgImg.onerror = function() {
+          console.error('loadCanvasFromBase64: Failed to load background image');
+        };
+      }
+    };
+
+    const drawToCanvas = function(bgImg, drawImg) {
+      try {
+        // 表示サイズを取得
+        const displayWidth = parseInt(canvas.getAttribute('data-display-width')) || 200;
+        const displayHeight = parseInt(canvas.getAttribute('data-display-height')) || Math.floor(displayWidth * (4 / 6));
+        const dpr = window.devicePixelRatio || 1;
+        const qualityMultiplier = Math.min(dpr * 2, 4);
+
+        console.log('Canvas target dimensions:', displayWidth, 'x', displayHeight, 'quality:', qualityMultiplier);
 
         // 内部解像度を設定
         const internalWidth = displayWidth * qualityMultiplier;
@@ -658,22 +954,50 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode) {
         canvas.style.width = displayWidth + 'px';
         canvas.style.height = displayHeight + 'px';
 
+        console.log('Canvas internal dimensions:', internalWidth, 'x', internalHeight);
+
+        // コンテキストを取得（canvasサイズ変更後は必ず再取得）
+        const ctx = canvas.getContext('2d');
+
+        // コンテキストをクリア
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // 高品質な描画設定
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+
+        // 変換をリセット
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+
         // スケーリングを適用
-        thumbCtx.scale(qualityMultiplier, qualityMultiplier);
+        ctx.scale(qualityMultiplier, qualityMultiplier);
 
-        // 背景画像を描画
-        thumbCtx.drawImage(bgImg, 0, 0, displayWidth, displayHeight);
+        if (drawImg) {
+          // 背景画像と描画内容を両方描画
+          ctx.drawImage(bgImg, 0, 0, displayWidth, displayHeight);
+          console.log('loadCanvasFromBase64: Background image drawn');
+          ctx.drawImage(drawImg, 0, 0, displayWidth, displayHeight);
+          console.log('loadCanvasFromBase64: Draw image drawn');
+        } else {
+          // マージ済み画像をそのまま描画
+          ctx.drawImage(bgImg, 0, 0, displayWidth, displayHeight);
+          console.log('loadCanvasFromBase64: Merged image drawn');
+        }
 
-        // 描画内容を上に重ねる
-        thumbCtx.drawImage(drawImg, 0, 0, displayWidth, displayHeight);
-      };
+        console.log('loadCanvasFromBase64: Canvas drawing completed successfully');
+      } catch (error) {
+        console.error('loadCanvasFromBase64: Error during drawing:', error);
+      }
     };
 
-    drawImg.onerror = function() {
-      console.error('Failed to load canvas image data');
+    img.onerror = function() {
+      console.error('loadCanvasFromBase64: Failed to load image data');
+      console.error('Base64 data may be invalid or corrupted');
+      console.error('Base64 prefix:', base64Data.substring(0, 50));
     };
 
-    drawImg.src = base64Data;
+    // 画像の読み込みを開始
+    img.src = base64Data;
   }
 
   // レコード確認画面（詳細表示画面）かどうかを判定する関数
@@ -692,12 +1016,8 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode) {
     // レコード確認画面かどうかを判定
     const isDetail = isDetailView();
 
-    // フィールドコード"drawing"の文字列1行フィールドを探す
-    const drawingFields = document.querySelectorAll('.control-single_line_text-field-gaia.field-drawing');
-    drawingFields.forEach(function(field) {
-      // レコード確認画面では編集ボタンを非表示
-      processDrawingTextField(field, !isDetail);
-    });
+    // thead内のヘッダーセルから「手書きメモ」を探して処理
+    processAllHandwritingMemoFields(!isDetail);
 
     // テーブル内の変更を監視するMutationObserver
     const tables = document.querySelectorAll('table.subtable-gaia');
@@ -709,11 +1029,8 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode) {
           if (mutation.addedNodes.length > 0) {
             mutation.addedNodes.forEach(function(node) {
               if (node.nodeType === 1) {
-                // そのノード内のdrawing用フィールドを探す
-                const fields = node.querySelectorAll ? node.querySelectorAll('.control-single_line_text-field-gaia.field-drawing:not([data-processed])') : [];
-                fields.forEach(function(field) {
-                  processDrawingTextField(field, !isDetail);
-                });
+                // 新しく追加されたノードを処理
+                processAllHandwritingMemoFields(!isDetail);
               }
             });
           }
@@ -731,10 +1048,7 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode) {
       if (e.target && e.target.classList.contains('add-row-image-gaia')) {
         setTimeout(function() {
           const isDetail = isDetailView();
-          const newFields = document.querySelectorAll('.control-single_line_text-field-gaia.field-drawing:not([data-processed])');
-          newFields.forEach(function(field) {
-            processDrawingTextField(field, !isDetail);
-          });
+          processAllHandwritingMemoFields(!isDetail);
         }, 100);
       }
     });
@@ -744,32 +1058,51 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode) {
   if (typeof kintone !== 'undefined') {
     // レコード作成時の保存イベント
     kintone.events.on('app.record.create.submit', function(event) {
-      return saveCanvasDataToRecord(event);
+      const result = saveCanvasDataToRecord(event);
+      // 保存成功後、sessionStorageをクリア
+      return result;
+    });
+
+    // レコード作成成功後のイベント
+    kintone.events.on('app.record.create.submit.success', function(event) {
+      // 保存成功後、sessionStorageとdata-processed属性をクリア
+      clearAllTempCanvasData();
+      clearProcessedAttributes();
+      console.log('Cleared sessionStorage and processed attributes after successful save');
+      return event;
     });
 
     // レコード編集時の保存イベント
     kintone.events.on('app.record.edit.submit', function(event) {
-      return saveCanvasDataToRecord(event);
+      const result = saveCanvasDataToRecord(event);
+      return result;
+    });
+
+    // レコード編集成功後のイベント
+    kintone.events.on('app.record.edit.submit.success', function(event) {
+      // 保存成功後、sessionStorageとdata-processed属性をクリア
+      clearAllTempCanvasData();
+      clearProcessedAttributes();
+      console.log('Cleared sessionStorage and processed attributes after successful save');
+      return event;
     });
 
     // レコード表示画面の表示イベント
     kintone.events.on('app.record.detail.show', function(event) {
+      console.log('=== app.record.detail.show: Starting ===');
       setTimeout(function() {
-        const drawingFields = document.querySelectorAll('.control-single_line_text-field-gaia.field-drawing:not([data-processed])');
-        drawingFields.forEach(function(field) {
-          processDrawingTextField(field, false);
-        });
+        console.log('Processing handwriting memo fields in detail view...');
+        processAllHandwritingMemoFields(false);
       }, 100);
       return event;
     });
 
     // レコード編集画面の表示イベント
     kintone.events.on('app.record.edit.show', function(event) {
+      console.log('=== app.record.edit.show: Starting ===');
       setTimeout(function() {
-        const drawingFields = document.querySelectorAll('.control-single_line_text-field-gaia.field-drawing:not([data-processed])');
-        drawingFields.forEach(function(field) {
-          processDrawingTextField(field, true);
-        });
+        console.log('Processing handwriting memo fields in edit view...');
+        processAllHandwritingMemoFields(true);
       }, 100);
       return event;
     });
@@ -782,36 +1115,116 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode) {
     });
   }
 
-  // sessionStorageに一時保存されたcanvasデータをinput要素に転写する関数
+  // サブテーブルのフィールドコードを取得する関数
+  function getSubtableFieldCode() {
+    const subtableRow = document.querySelector('.subtable-row-gaia');
+    if (subtableRow) {
+      const classList = Array.from(subtableRow.classList);
+      const subtableClass = classList.find(cls => cls.startsWith('subtable-row-'));
+      if (subtableClass) {
+        return subtableClass.replace('subtable-row-', '');
+      }
+    }
+
+    const table = document.querySelector('table.subtable-gaia');
+    if (table) {
+      const classList = Array.from(table.classList);
+      const subtableClass = classList.find(cls => cls.startsWith('subtable-') && cls !== 'subtable-gaia');
+      if (subtableClass) {
+        return subtableClass.replace('subtable-', '');
+      }
+    }
+
+    return null;
+  }
+
+  // canvasデータをkintoneレコードに保存する関数
+  // input要素には既に描画のみが入っているので、そのまま保存される
   function saveCanvasDataToRecord(event) {
     try {
-      // すべてのdrawingフィールドを探す
-      const drawingFields = document.querySelectorAll('.control-single_line_text-field-gaia.field-drawing');
+      console.log('=== saveCanvasDataToRecord: Starting ===');
 
-      drawingFields.forEach(function(field) {
-        const input = field.querySelector('input.input-text-cybozu');
-        if (!input) return;
+      // サブテーブルのフィールドコードを取得
+      const subtableFieldCode = getSubtableFieldCode();
+      console.log('Subtable field code:', subtableFieldCode);
 
-        // フィールドコードを取得
-        const classList = Array.from(field.classList);
-        const fieldClass = classList.find(cls => cls.startsWith('field-'));
-        if (!fieldClass) return;
-        const fieldCode = fieldClass.replace('field-', '');
+      if (!subtableFieldCode) {
+        console.warn('Subtable field code not found');
+        return event;
+      }
 
-        // sessionStorageから一時保存データを取得
-        const storageKey = `canvas_temp_${fieldCode}`;
-        const savedData = sessionStorage.getItem(storageKey);
+      // サブテーブルのデータを取得
+      let subtableData = event.record[subtableFieldCode];
+      if (!subtableData && typeof subtableFieldCode === 'string') {
+        subtableData = event.record[parseInt(subtableFieldCode)];
+      }
 
-        if (savedData) {
-          // input要素に転写
-          input.value = savedData;
+      if (!subtableData || !subtableData.value) {
+        console.warn('Subtable data not found');
+        return event;
+      }
 
-          // kintoneのレコードにも反映
-          if (event.record[fieldCode]) {
-            event.record[fieldCode].value = savedData;
+      const subtableRows = subtableData.value;
+      console.log('Subtable rows count:', subtableRows.length);
+
+      // thead内のヘッダーセルから「手書きメモ」を探す
+      const columnInfos = findHandwritingMemoColumnIndex();
+
+      columnInfos.forEach(function(columnInfo) {
+        const table = columnInfo.table;
+        const columnIndex = columnInfo.index;
+
+        // テーブルの各行を処理
+        const rows = table.querySelectorAll('tbody tr');
+        rows.forEach(function(row, rowIndex) {
+          if (rowIndex >= subtableRows.length) {
+            console.log('Row index', rowIndex, 'exceeds subtable rows, skipping');
+            return;
           }
-        }
+
+          const element = getElementFromRow(row, columnIndex);
+          if (!element) return;
+
+          // input要素のみ処理（span要素は詳細表示画面なので処理しない）
+          if (element.tagName !== 'INPUT') return;
+
+          // フィールドコードを取得
+          const fieldCode = getFieldCodeFromElement(element);
+          if (!fieldCode) return;
+
+          console.log('Row', rowIndex, '- Processing field:', fieldCode);
+          console.log('Input value length:', element.value ? element.value.length : 0);
+
+          // input要素に既にデータが入っている場合、サブテーブルのレコードに反映
+          if (element.value) {
+            const rowData = subtableRows[rowIndex].value;
+            if (rowData[fieldCode] !== undefined) {
+              if (!rowData[fieldCode]) {
+                rowData[fieldCode] = { type: 'SINGLE_LINE_TEXT', value: '' };
+              }
+              rowData[fieldCode].value = element.value;
+              console.log('Saved to subtable row', rowIndex, 'field', fieldCode);
+            } else {
+              // 数値のフィールドコードの場合も試行
+              const numericFieldCode = parseInt(fieldCode);
+              if (!isNaN(numericFieldCode) && rowData[numericFieldCode] !== undefined) {
+                if (!rowData[numericFieldCode]) {
+                  rowData[numericFieldCode] = { type: 'SINGLE_LINE_TEXT', value: '' };
+                }
+                rowData[numericFieldCode].value = element.value;
+                console.log('Saved to subtable row', rowIndex, 'field', numericFieldCode);
+              } else {
+                console.warn('Field not found in subtable row:', fieldCode);
+                console.log('Available fields:', Object.keys(rowData));
+              }
+            }
+          } else {
+            console.log('Input value is empty, skipping save');
+          }
+        });
       });
+
+      console.log('=== saveCanvasDataToRecord: Completed ===');
     } catch (error) {
       console.error('Error saving canvas data:', error);
     }
@@ -821,14 +1234,27 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode) {
 
   // すべての一時保存データを削除する関数
   function clearAllTempCanvasData() {
-    // sessionStorageから"canvas_temp_"で始まるキーを削除
+    // sessionStorageから"canvas_temp_"と"canvas_draw_"で始まるキーを削除
     const keysToRemove = [];
     for (let i = 0; i < sessionStorage.length; i++) {
       const key = sessionStorage.key(i);
-      if (key && key.startsWith('canvas_temp_')) {
+      if (key && (key.startsWith('canvas_temp_') || key.startsWith('canvas_draw_'))) {
         keysToRemove.push(key);
       }
     }
-    keysToRemove.forEach(key => sessionStorage.removeItem(key));
+    keysToRemove.forEach(key => {
+      console.log('Removing sessionStorage key:', key);
+      sessionStorage.removeItem(key);
+    });
+  }
+
+  // data-processed属性をすべてクリアする関数
+  function clearProcessedAttributes() {
+    // すべてのinput要素とspan要素からdata-processed属性を削除
+    const processedElements = document.querySelectorAll('[data-processed]');
+    processedElements.forEach(function(el) {
+      el.removeAttribute('data-processed');
+      console.log('Removed data-processed from', el.tagName);
+    });
   }
 })();
