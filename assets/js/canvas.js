@@ -8,7 +8,9 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode, inputElement) {
   const drawCanvas = dialog.querySelector('#drawCanvas');
   const tempCanvas = dialog.querySelector('#tempCanvas');
   const pointerCanvas = dialog.querySelector('#pointerCanvas');
-  const BGIMG = '/assets/img/sample.png';
+  // 背景画像のパス（kintone環境に合わせて調整）
+  const BGIMG = 'https://example.com/assets/img/sample.png'; // 実際のURLに変更してください
+  // または背景画像を使わない場合は、白背景にする
 
   let mode = 1; // 1:pen 2:eraser
   let imageData;
@@ -273,84 +275,107 @@ function initHandDrawInDialog(dialog, thumbCanvas, fieldCode, inputElement) {
   };
 
   let image = (canvas) => {
-    const img = new Image(canvas.width, canvas.height);
-    img.src = BGIMG;
-    img.addEventListener('load', () => {
-      // 背景画像を描画
-      ctxs.imageCtx.drawImage(img, 0, 0, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
-
+    // 背景画像を読み込む処理
+    const loadBackgroundAndData = () => {
       // データの読み込み優先順位:
-      // 1. sessionStorageのマージ済みデータ（編集継続時）
-      // 2. input要素の描画内容のみ（編集時・kintoneに保存されているデータ）
-      // 3. サムネイルcanvas（フォールバック）
+      // 1. input要素の描画内容（編集時・kintoneに保存されているデータ）
+      // 2. サムネイルcanvas（フォールバック）
       // 注: inputには描画内容のみ（透明背景PNG）が保存されている
-
-      const storageKey = `canvas_temp_${fieldCode}`;
-      const savedData = sessionStorage.getItem(storageKey);
-      console.log('SessionStorage merged data:', savedData ? 'yes (' + savedData.length + ' chars)' : 'no');
 
       // input要素からbase64データを取得
       let inputData = null;
       if (inputElement) {
         if (inputElement.tagName === 'INPUT') {
           inputData = inputElement.value;
-          console.log('Input element has data:', inputData ? 'yes (' + inputData.length + ' chars)' : 'no');
+          console.log('DIALOG - Input element has data:', inputData ? 'yes (' + inputData.length + ' chars)' : 'no');
         } else if (inputElement.tagName === 'SPAN') {
           inputData = inputElement.textContent.trim();
-          console.log('Span element has data:', inputData ? 'yes (' + inputData.length + ' chars)' : 'no');
+          console.log('DIALOG - Span element has data:', inputData ? 'yes (' + inputData.length + ' chars)' : 'no');
         }
       }
 
-      if (savedData) {
-        // sessionStorageにマージ済みデータがある場合（編集継続時）
-        console.log('Loading from sessionStorage (merged)');
-        const img = new Image();
-        img.onload = () => {
-          zoom(); // まずサイズを確定
-          console.log('Merged image loaded from session, size:', img.width, 'x', img.height);
-          // マージ済み画像をdrawCanvasに描画
-          ctxs.drawCtx.drawImage(img, 0, 0, img.width, img.height, 0, 0, drawCanvas.width, drawCanvas.height);
-          console.log('Merged image drawn to canvas from session');
-          buttonStatusToggle();
-        };
-        img.onerror = () => {
-          console.error('Failed to load merged image from sessionStorage');
-        };
-        img.src = savedData;
-      } else if (inputData) {
+      // まずzoom()を呼び出してcanvasのサイズを確定
+      zoom();
+      console.log('DIALOG - zoom() called, drawCanvas size:', drawCanvas.width, 'x', drawCanvas.height);
+
+      if (inputData && inputData.startsWith('data:image')) {
         // input要素にデータがある場合（編集時・kintoneに保存されているデータ）
-        // inputには描画内容のみ（透明背景PNG）が入っているため、そのまま描画
-        console.log('Loading from input element (draw-only data)');
+        console.log('DIALOG - Loading from input/span element');
+        console.log('DIALOG - Input data preview:', inputData.substring(0, 50) + '...');
+
         const drawImg = new Image();
         drawImg.onload = () => {
-          zoom(); // まずサイズを確定
-          console.log('Draw image loaded from input, size:', drawImg.width, 'x', drawImg.height);
-          // 描画内容をそのまま描画（透明背景なので背景は二重にならない）
-          ctxs.drawCtx.drawImage(drawImg, 0, 0, drawImg.width, drawImg.height, 0, 0, drawCanvas.width, drawCanvas.height);
-          console.log('Draw image drawn to canvas from input');
-          buttonStatusToggle();
+          console.log('DIALOG - Draw image loaded successfully!');
+          console.log('DIALOG - Image size:', drawImg.width, 'x', drawImg.height);
+          console.log('DIALOG - drawCanvas size:', drawCanvas.width, 'x', drawCanvas.height);
+
+          try {
+            // 描画内容をそのまま描画（透明背景なので背景は二重にならない）
+            ctxs.drawCtx.drawImage(drawImg, 0, 0, drawImg.width, drawImg.height, 0, 0, drawCanvas.width, drawCanvas.height);
+            console.log('DIALOG - Draw image drawn to canvas successfully!');
+            buttonStatusToggle();
+          } catch (error) {
+            console.error('DIALOG - Error drawing to canvas:', error);
+          }
         };
+
         drawImg.onerror = () => {
-          console.error('Failed to load draw image from input');
+          console.error('DIALOG - Failed to load draw image');
+          console.error('DIALOG - Base64 preview:', inputData.substring(0, 100));
         };
+
+        console.log('DIALOG - Setting drawImg.src...');
         drawImg.src = inputData;
-      } else if (thumbCanvas && thumbCanvas.width > 0 && thumbCanvas.height > 0) {
+      } else {
+        console.log('DIALOG - No input data or invalid format');
+        if (inputData) {
+          console.log('DIALOG - Data prefix:', inputData.substring(0, 50));
+        }
+
         // サムネイルから読み込む
-        const thumbCtx = thumbCanvas.getContext('2d');
-        const thumbImageData = thumbCtx.getImageData(0, 0, thumbCanvas.width, thumbCanvas.height);
+        if (thumbCanvas && thumbCanvas.width > 0 && thumbCanvas.height > 0) {
+          console.log('DIALOG - Loading from thumbnail canvas');
+          const thumbCtx = thumbCanvas.getContext('2d');
+          const thumbImageData = thumbCtx.getImageData(0, 0, thumbCanvas.width, thumbCanvas.height);
 
-        // サムネイルに描画内容があるかチェック
-        const hasThumbContent = thumbImageData.data.some((value, index) => {
-          return index % 4 === 3 && value > 0;
-        });
+          // サムネイルに描画内容があるかチェック
+          const hasThumbContent = thumbImageData.data.some((value, index) => {
+            return index % 4 === 3 && value > 0;
+          });
 
-        if (hasThumbContent) {
-          zoom(); // まずサイズを確定
-          // サムネイルの内容をダイアログのサイズに拡大して描画
-          ctxs.drawCtx.drawImage(thumbCanvas, 0, 0, thumbCanvas.width, thumbCanvas.height, 0, 0, drawCanvas.width, drawCanvas.height);
-          buttonStatusToggle();
+          if (hasThumbContent) {
+            console.log('DIALOG - Thumbnail has content, drawing to canvas');
+            // サムネイルの内容をダイアログのサイズに拡大して描画
+            ctxs.drawCtx.drawImage(thumbCanvas, 0, 0, thumbCanvas.width, thumbCanvas.height, 0, 0, drawCanvas.width, drawCanvas.height);
+            console.log('DIALOG - Thumbnail drawn to canvas');
+            buttonStatusToggle();
+          } else {
+            console.log('DIALOG - Thumbnail has no content');
+          }
+        } else {
+          console.log('DIALOG - No thumbnail canvas available');
         }
       }
+    };
+
+    const img = new Image(canvas.width, canvas.height);
+    img.src = BGIMG;
+
+    img.addEventListener('load', () => {
+      console.log('DIALOG - Background image loaded successfully');
+      // 背景画像を描画
+      ctxs.imageCtx.drawImage(img, 0, 0, canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+      // データを読み込む
+      loadBackgroundAndData();
+    });
+
+    img.addEventListener('error', () => {
+      console.warn('DIALOG - Background image failed to load, using white background');
+      // 背景画像が読み込めない場合は白背景を描画
+      ctxs.imageCtx.fillStyle = '#FFFFFF';
+      ctxs.imageCtx.fillRect(0, 0, canvas.width, canvas.height);
+      // データを読み込む
+      loadBackgroundAndData();
     });
   };
 
